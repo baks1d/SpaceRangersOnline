@@ -66,7 +66,44 @@ uses
   aPlayer,
   aShip,
   aGalaxyStruct,
+  OnlineMoveCommand,
   OnlineTurnSnapshot;
+
+var
+  OnlineMoveSequence: Cardinal = 0;
+
+procedure CapturePlayerMoveBeforeTurn;
+var
+  Command: TOnlineMove;
+begin
+  if not OnlineSnapshotCaptureEnabled or (Galaxy = nil) or (GetPlayer = nil)
+      or (GetPlayer.CurrentStar = nil) or not GetPlayer.InNormalSpace
+      or (GetPlayer.AbsoluteScriptOrder <> 0) or GetPlayer.OrderAbsolute
+      or not (GetPlayer.Order in [soMove, soNone]) then
+    Exit;
+  if OnlineMoveSequence = High(Cardinal) then
+    Exit;
+  Inc(OnlineMoveSequence);
+  Command.Turn := Galaxy.CurrentTurn;
+  Command.StarId := GetPlayer.CurrentStar.Id;
+  Command.ShipId := GetPlayer.Id;
+  Command.Sequence := OnlineMoveSequence;
+  if GetPlayer.Order = soMove then
+  begin
+    Command.Kind := omMove;
+    Command.X := GetPlayer.OrderDestination.X;
+    Command.Y := GetPlayer.OrderDestination.Y;
+  end
+  else
+  begin
+    Command.Kind := omStop;
+    Command.X := 0;
+    Command.Y := 0;
+  end;
+  if ValidateOnlineMove(Command, Galaxy.CurrentTurn, Command.StarId, Command.ShipId,
+      OnlineMoveSequence - 1) then
+    PublishOnlineMove(Command);
+end;
 
 procedure StartGalaxyTurnCalculation;
 begin
@@ -118,6 +155,7 @@ begin
         GetPlayer.InNormalSpace
             or ((GetPlayer.Order = soTakeoff) and ((GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil)))
             or (GetPlayer.InHyperspace and (Cardinal(GetPlayer.OrderStateData and $FFFF) <= 1));
+    CapturePlayerMoveBeforeTurn;
     PlayerStar.NextDay(RecordFilm);
     Stage := 2;
     if Galaxy.StasisModEnabled <> 1 then
@@ -210,3 +248,4 @@ begin
 end;
 
 end.
+
