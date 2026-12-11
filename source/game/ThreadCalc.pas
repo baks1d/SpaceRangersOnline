@@ -65,7 +65,8 @@ uses
   aGalaxy,
   aPlayer,
   aShip,
-  aGalaxyStruct;
+  aGalaxyStruct,
+  OnlineTurnSnapshot;
 
 procedure StartGalaxyTurnCalculation;
 begin
@@ -124,6 +125,8 @@ begin
     Stage := 3;
     Galaxy.TransferShipsInTransit;
     Stage := 4;
+    if OnlineSnapshotCaptureEnabled and (PlayerStar <> nil) and (GetPlayer <> nil) then
+      CaptureOnlineTurn(Galaxy.CurrentTurn, PlayerStar.Id, GetPlayer.Id, PlayerStar.Ships);
     PlayerStarDayPrepared := False;
   except
     on E: Exception do
