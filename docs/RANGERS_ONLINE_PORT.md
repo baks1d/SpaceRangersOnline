@@ -30,9 +30,17 @@ a deep-copy snapshot under a lock, and `EncodeOnlineTurn`/`TryDecodeOnlineTurn`
 use the versioned `ROS1` little-endian wire format. This path does not alter
 turn calculations or render extra ships yet.
 
-The next integration must make the server own shared galaxy turns, accept
-validated player commands, and broadcast authoritative snapshots. The FPC
-client needs a transport and remote-pilot representation. Sessions must agree
+`source/game/OnlineMoveCommand.pas` adds a fixed-size `ROC1` command for move
+and stop. At the start of a player-star turn, the opted-in client publishes
+its move intent before the original simulation advances. A future host can
+decode it and use `TryApplyOnlineMove` on its simulation thread: the helper
+checks the turn, star, authenticated ship ID, sequence and finite coordinates,
+then calls the original ship order and movement-path methods. Jump, landing,
+combat and trading commands still need distinct validated messages.
+
+The next integration must make the server own shared galaxy turns, receive
+those commands, and broadcast authoritative snapshots. The FPC client needs
+a transport and remote-pilot representation. Sessions must agree
 on the game build and ordered mod manifest before joining so clients do not
 run different Universe mod sets in one galaxy.
 
