@@ -22,16 +22,19 @@ engine behavior.
 
 ## Multiplayer boundary
 
-The FPC port has no online session or authoritative server yet. The initial
-network design is to keep the game client responsible for presentation and
-input, and have a server validate commands and own shared galaxy state. Each
-session must agree on the game build and an ordered mod manifest before joining.
-This avoids clients running different Universe mod sets in the same galaxy.
+The first FPC integration is in `source/game/OnlineTurnSnapshot.pas`. After
+`ProcessPlayerStarTurn` finishes the original simulation, it can capture the
+star's ships, stable ship IDs, positions, orders and destinations. Captures are
+off by default; set `RANGERS_ONLINE_CAPTURE=1` before launch. The worker publishes
+a deep-copy snapshot under a lock, and `EncodeOnlineTurn`/`TryDecodeOnlineTurn`
+use the versioned `ROS1` little-endian wire format. This path does not alter
+turn calculations or render extra ships yet.
 
-The existing Godot prototype's WebSocket message names are a reference for the
-first protocol: `auth`, `ship_state`, `chat`, and `request`. The FPC client still
-needs a transport adapter and in-game remote-pilot representation before those
-messages become gameplay.
+The next integration must make the server own shared galaxy turns, accept
+validated player commands, and broadcast authoritative snapshots. The FPC
+client needs a transport and remote-pilot representation. Sessions must agree
+on the game build and ordered mod manifest before joining so clients do not
+run different Universe mod sets in one galaxy.
 
 ## Ground battles
 
