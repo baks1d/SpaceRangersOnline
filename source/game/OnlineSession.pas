@@ -694,6 +694,11 @@ begin
     ErrorText := 'The authoritative session is waiting for its guest to join.';
     Exit;
   end;
+  if not FAuthority.IsPeerReady(OnlineGuestPeerId) then
+  begin
+    ErrorText := 'Waiting for the guest to end its turn.';
+    Exit;
+  end;
   if not BuildMove(FHostShipId, FHostSequence, Command) then
   begin
     ErrorText := 'This online slice accepts normal space movement and stop orders.';
@@ -736,6 +741,11 @@ begin
   if not OnlineSessionActive or OnlineSessionHost then
   begin
     ErrorText := 'The online client is not connected.';
+    Exit;
+  end;
+  if FClientThread <> nil then
+  begin
+    ErrorText := 'Waiting for the previous turn reply.';
     Exit;
   end;
   if not BuildMove(FGuestShipId, FGuestSequence, Command) then

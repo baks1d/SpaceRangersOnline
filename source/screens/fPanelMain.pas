@@ -613,7 +613,7 @@ begin
       begin
         if not BeginOnlineHostTurn(OnlineError) then
         begin
-          ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+          LogGameMessage(gllWarning, 'online', 'Host turn rejected: ' + UTF8Encode(OnlineError));
           Exit;
         end;
         // The original turn flow advances the player ship on the UI thread
@@ -631,9 +631,11 @@ begin
       end
       else
       begin
+        if ClientTurnPollTimer <> nil then
+          Exit;
         if not SubmitOnlineClientTurn(OnlineError) then
         begin
-          ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+          LogGameMessage(gllWarning, 'online', 'Client turn rejected: ' + UTF8Encode(OnlineError));
           Exit;
         end;
         // The request runs on a worker thread; the UI keeps running and the

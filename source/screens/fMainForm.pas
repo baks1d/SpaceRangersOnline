@@ -79,6 +79,7 @@ uses
   fSaveManager,
   fMods,
   OnlineServerWorld,
+  OnlineWorldFetch,
   Robot;
 
 var
@@ -354,6 +355,8 @@ procedure TfMainForm.OnOpen;
 var
   I: Integer;
   AutoLoadFile: string;
+  FetchHost, FetchOut, FetchError: string;
+  FetchPort: Integer;
 begin
   SuppressModRetryPrompt := True;
   LoadPanel.OnOpen;
@@ -499,6 +502,18 @@ begin
   begin
     OnlineAutoLoadAttempted := True;
     AutoLoadFile := Trim(GetEnvironmentVariable('RANGERS_ONLINE_AUTOLOAD'));
+    if GetEnvironmentVariable('RANGERS_ONLINE_FETCH_WORLD') = '1' then
+    begin
+      FetchHost := Trim(GetEnvironmentVariable('RANGERS_ONLINE_HOST'));
+      if FetchHost = '' then
+        FetchHost := '127.0.0.1';
+      FetchPort := StrToIntDef(Trim(GetEnvironmentVariable('RANGERS_ONLINE_PORT')), 27861);
+      FetchOut := string(GetGameUserDirectory) + 'fetched-world.sav';
+      if FetchWorldFromServer(FetchHost, FetchPort, FetchOut, 30000, FetchError) then
+        AutoLoadFile := FetchOut
+      else
+        LogGameMessage(gllWarning, 'online', FetchError);
+    end;
     if OnlineServerMode then
       AutoLoadFile := OnlineServerBootstrapSave(AutoLoadFile);
     if (AutoLoadFile <> '') and FileExists(AutoLoadFile) then

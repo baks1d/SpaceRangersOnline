@@ -46,6 +46,7 @@ type
     function BeginTurn(Turn: Integer; StarId: Cardinal): Boolean;
     function SubmitMove(PeerId: Cardinal; const Command: TOnlineMove): Boolean;
     function MarkReady(PeerId: Cardinal; Turn: Integer): Boolean;
+    function IsPeerReady(PeerId: Cardinal): Boolean;
     // At most one batch is produced per turn. Its order is independent of arrival time.
     function TryCommit(out Moves: TOnlineCommittedMoves): Boolean;
     function CompleteTurn(NewTurn: Integer): Boolean;
@@ -186,6 +187,20 @@ begin
       Exit;
     FPeers[PeerIndex].Ready := True;
     Result := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TOnlineTurnAuthority.IsPeerReady(PeerId: Cardinal): Boolean;
+var
+  PeerIndex: Integer;
+begin
+  Result := False;
+  EnterCriticalSection(FLock);
+  try
+    PeerIndex := FindPeer(PeerId);
+    Result := (PeerIndex >= 0) and FPeers[PeerIndex].Ready;
   finally
     LeaveCriticalSection(FLock);
   end;
