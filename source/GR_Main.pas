@@ -29,7 +29,7 @@ uses
 
 const
 
-  GameVersionText = '2.1.2468'; // GOG Space Rangers HD A War Apart data version
+  GameVersionText = '2.1.2500'; // Steam Space Rangers HD A War Apart data version
 
   ModSelectionConfigPath = 'Mods\ModCFG.txt';
 
