@@ -529,6 +529,31 @@ def prepare_target_runtime(
             run_step(runtime, "runtime", runtime_command)
 
     packages = VENDOR / "packages"
+    if target in ("linux", "macos") and not (units / "sockets.ppu").exists():
+        # The legacy sockets unit lives in rtl-extra and is not part of the
+        # RTL-only runtime build; compile it once with RTL-like objfpc flags
+        # so the game build does not compile it from source with game flags.
+        extra = packages / "rtl-extra/src"
+        run_step(
+            runtime,
+            "sockets",
+            [
+                str(compiler),
+                "-Mobjfpc",
+                "-Sh",
+                "-O2",
+                *llvm_flags,
+                *(["-Aclang-llvm-darwin", f"-XR{sdk}"] if target == "macos" else []),
+                f"-Fu{units}",
+                f"-Fu{packages / 'rtl-objpas/src/inc'}",
+                f"-Fi{extra / 'inc'}",
+                f"-Fi{extra / 'bsd'}",
+                f"-Fi{extra / 'darwin'}",
+                f"-Fi{extra / 'unix'}",
+                f"-FU{units}",
+                str(extra / "unix/sockets.pp"),
+            ],
+        )
     paths = [
         units,
         packages / "rtl-objpas/src/inc",
@@ -552,7 +577,8 @@ def prepare_target_runtime(
         *([f"-T{system}", f"-XR{sdk}", f"-WP{IOS_MIN_VERSION}", "-Aclang-llvm-darwin"] if apple_mobile else []),
         *(["-Twasip1threads", "-dFPC_WASM_EMSCRIPTEN", "-Aclang-llvm", "-XP", f"-FD{toolchain}"] if target == "wasm" else []),
         *(f"-Fu{path}" for path in paths),
-        *([f"-Fi{packages}/rtl-extra/src/inc"] if target in ("win32", "win64") else []),
+        *([f"-Fi{packages}/rtl-extra/src/inc"] if target in ("win32", "win64", "linux", "macos") else []),
+        *([f"-Fi{packages}/rtl-extra/src/bsd", f"-Fi{packages}/rtl-extra/src/darwin"] if target == "macos" else []),
         f"-Fi{packages}/fcl-process/src/" + ("win" if target in ("win32", "win64") else "unix"),
     ]  # fmt: skip
 
