@@ -7,15 +7,15 @@ the Godot prototype remains a separate experiment.
 ## Local game data and Universe mods
 
 The client uses a player's installed game directory; the build artifact does not
-include original game data. To launch a local build against the GOG installation
-used during development:
+include original game data. To launch the current Windows build against
+the player's Steam installation:
 
 ```powershell
-python tools/run.py --target=win64 --release --game-dir="C:\GOG Games\Space Rangers HD A War Apart"
+python tools/run.py --target=win64 --release --game-dir="C:\Program Files (x86)\Steam\steamapps\common\Space Rangers HD A War Apart"
 ```
 
-The installation already contains a `Mods` directory and its `ModCFG.txt`, so
-the port can read the installed Universe mod resources from that directory.
+When the installation contains a `Mods` directory, the port reads installed
+Universe mod resources and their configured load order from that directory.
 Mod discovery and load order are implemented in the port. Full compatibility
 still needs a pass over scripts that depend on native DLLs or mod-specific
 engine behavior.
