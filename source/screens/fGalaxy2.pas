@@ -267,8 +267,15 @@ begin
   CreateMarkerButton.SetImageNormalActivePath(CreateMarkerActiveImagePath);
   GetPlayer.RefreshDerivedStats(True);
   Points := nil;
-  HideBuffer.LoadBitmapPathAsRgba('Bm.FormGalaxy2.' + GiResourceSuffix + 'img?RGBA');
-  if GiResourceVariant = 2 then
+  // A broken or missing galaxy map image must not abort the flight screen:
+  // report it and continue with a blank background.
+  try
+    HideBuffer.LoadBitmapPathAsRgba('Bm.FormGalaxy2.' + GiResourceSuffix + 'img?RGBA');
+  except
+    on E: Exception do
+      LogGameMessage(gllWarning, 'resources', 'Galaxy map background unavailable: '
+          + UTF8Encode(E.Message));
+  end;  if GiResourceVariant = 2 then
     MapPixelBounds := Classes.Rect(50, 50, 974, 718)
   else
     MapPixelBounds := Classes.Rect(39, 39, 761, 561);

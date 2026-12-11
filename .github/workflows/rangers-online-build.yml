@@ -1,0 +1,49 @@
+name: Rangers Online Windows build
+
+on:
+  push:
+    branches: [online]
+    paths:
+      - 'source/**'
+      - 'platform/**'
+      - 'native/**'
+      - 'tools/**'
+      - 'vendor/fpc'
+      - 'vendor/okgf'
+      - '.gitmodules'
+      - '.github/workflows/rangers-online-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rangers-online-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x86_64
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build release
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy -Scope Process Bypass
+          . ./tools/setup-windows.ps1
+          python tools/build.py --target=win64 --release
+          python .github/scripts/package.py win64
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpaceRangersOnline-Windows-x86_64
+          path: build/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

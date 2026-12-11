@@ -124,9 +124,14 @@ end;
 procedure TGraphBufPalGR.LoadImage(Buffer: TBufEC);
 var
   Context: POkgfReadContext;
+  Source: Pointer;
+  SourceSize: Integer;
+  Normalized: TOriginalPngBytes;
 begin
   Clear;
   Context := BeginIndexedImageRead(Buffer.Data, Buffer.DataSize, Width, Height, PaletteCount, BytesPerPixel);
+  if (Context = nil) and TryUnwrapOriginalPng(Buffer, Source, SourceSize, Normalized) then
+    Context := BeginIndexedImageRead(Source, SourceSize, Width, Height, PaletteCount, BytesPerPixel);
   if Context = nil then
     raise Exception.Create('TGraphBufPalGR.LoadFromFile. Error load file');
   AllocateBuffer(Width, Height, PaletteCount, Width * BytesPerPixel);

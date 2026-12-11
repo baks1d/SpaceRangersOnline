@@ -49,6 +49,8 @@ type
     TargetTurn: Integer;
     DateTimer: PCallbackTimerGI;
     DateTimerIntervalMs: Integer;
+    ClientTurnPollTimer: PCallbackTimerGI;
+    ClientTurnPreviousTurn: Integer;
     AuxiliaryItems: TList;
     MoneyWarningActive: Boolean;
     MoneyWarningTicks: Integer;
@@ -79,6 +81,9 @@ type
     procedure GalaxyClicked(Sender: TObjectGI);
     procedure JournalClicked(Sender: TObjectGI);
     procedure MenuClicked(Sender: TObjectGI);
+    procedure ProfileClicked(Sender: TObjectGI);
+    procedure ProfileTestTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure PollClientTurnTimer(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure TryAutoTurnSave;
     procedure QuickSave;
     procedure QuickLoad(SlotIndex: Integer);
@@ -134,6 +139,8 @@ uses
   aGalaxy,
   aScript,
   aPlayer,
+  OnlineSession,
+  OnlineServerWorld,
   Globals,
   GlobalsV,
   GR_Main,
@@ -153,6 +160,7 @@ uses
   fJournal,
   fSaveManager,
   GI_MessageBox,
+  fPlayerProfile,
   aConst,
   EC_Str,
   aPlanet,
@@ -161,6 +169,10 @@ uses
   aSaveLoad,
   aEFilm,
   aShip;
+
+var
+
+  ProfileTestOpened: Boolean = False;
 
 constructor TfPanelMain.Create;
 begin
@@ -364,7 +376,16 @@ begin
     Screen.CancelCallbackTimer(DateTimer);
     DateTimer := nil;
   end;
+  if ClientTurnPollTimer <> nil then
+  begin
+    Screen.CancelCallbackTimer(ClientTurnPollTimer);
+    ClientTurnPollTimer := nil;
+  end;
   StatusTimer := Screen.ScheduleCallbackTimer(200, 200, RefreshStatusTimer);
+  // Development/testing aid: open the same profile dialog as the Home key.
+  if (GetEnvironmentVariable('RANGERS_ONLINE_PROFILE_TEST') = '1')
+      and not ProfileTestOpened then
+    Screen.ScheduleCallbackTimer(2500, $FFFFFF, ProfileTestTimerEvent);
   MessagePanel.SetPosition(Classes.Point(MessagePanel.LocalPosition.X, MessagePanelRestTop));
   Screen.GetByName('PM_Help').SetActive(False);
   EnableNavigationButtons;
@@ -550,6 +571,9 @@ end;
 procedure TfPanelMain.EndTurnClicked(Sender: TObjectGI);
 var
   Event: TGalaxyEvent;
+  OnlineError: WideString;
+  PreviousTurn: Integer;
+  ControlledShip: TShip;
 begin
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
     Exit;
@@ -580,19 +604,69 @@ begin
   end;
   if not IsTurnCalculationRunningUI then
   begin
-    TryAutoTurnSave;
     SoundManager.PlaySound('Sound.Turn');
     PruneExpiredPersistentPlayerMessages;
-    CalculatePlayerStarTurnAndWait;
-    if ExitScreenLoop then
-      Exit;
-    if GetPlayer <> nil then
+    if OnlineSessionActive then
     begin
-      Inc(Galaxy.CurrentTurn);
+      PreviousTurn := Galaxy.CurrentTurn;
+      if OnlineSessionHost then
+      begin
+        if not BeginOnlineHostTurn(OnlineError) then
+        begin
+          ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+          Exit;
+        end;
+        // The original turn flow advances the player ship on the UI thread
+        // before the prepared star calculation runs on its worker thread.
+        GetPlayer.NextDay;
+        StartOnlineTurnCalculation;
+        WaitForTurnCalculation;
+        TurnCalculationThread.CheckFailure;
+        CompleteOnlineHostTurn(OnlineError);
+        if OnlineError <> '' then
+          ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+        CaptureSavePreview;
+        CaptureGalaxyPreview(Screen);
+        SaveOnlineServerWorld;
+      end
+      else
+      begin
+        if not SubmitOnlineClientTurn(OnlineError) then
+        begin
+          ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+          Exit;
+        end;
+        // The request runs on a worker thread; the UI keeps running and the
+        // snapshot is applied by PollClientTurnTimer when the host finishes.
+        ClientTurnPreviousTurn := PreviousTurn;
+        if ClientTurnPollTimer = nil then
+          ClientTurnPollTimer := Screen.ScheduleCallbackTimer(100, 100, PollClientTurnTimer);
+        Exit;
+      end;
+      if not OnlineSessionHost and (Screen = StarMapScreen) then
+      begin
+        ControlledShip := TShip(Galaxy.IdToShip(OnlineSessionShipId, False));
+        if ControlledShip <> nil then
+          StarMapScreen.SetMapCenterManually(TruncatePointF(ControlledShip.Position));
+      end;
+      SetDateRange(PreviousTurn, Galaxy.CurrentTurn);
       RefreshEndTurnButton;
       StartDateAnimation(10);
-      Dec(Galaxy.CurrentTurn);
-      CalculateGalaxyTurnAndWait;
+    end
+    else
+    begin
+      TryAutoTurnSave;
+      CalculatePlayerStarTurnAndWait;
+      if ExitScreenLoop then
+        Exit;
+      if GetPlayer <> nil then
+      begin
+        Inc(Galaxy.CurrentTurn);
+        RefreshEndTurnButton;
+        StartDateAnimation(10);
+        Dec(Galaxy.CurrentTurn);
+        CalculateGalaxyTurnAndWait;
+      end;
     end;
   end;
   if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator)) then
@@ -771,8 +845,75 @@ begin
   Screen.RequestClose(1);
 end;
 
+procedure TfPanelMain.ProfileClicked(Sender: TObjectGI);
+var
+  Player: TPlayer;
+  StarName: WideString;
+  Text: WideString;
+begin
+  if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
+    Exit;
+  if NavigationLocked or HasPendingScriptRequests then
+    Exit;
+  if (Galaxy = nil) or (GetPlayer = nil) then
+    Exit;
+  Player := GetPlayer;
+  StarName := '';
+  if Player.CurrentStar <> nil then
+    StarName := Player.CurrentStar.Name;
+  Text :=
+      'Captain: ' + Player.Name + #13#10 +
+      'Ship ID: ' + IntToStr(Player.Id) + #13#10 +
+      'Credits: ' + IntToStr(Player.Money) + #13#10 +
+      'Hull: ' + IntToStr(Player.GetHullIntegrityPercent) + '%' + #13#10 +
+      'Position: ' + IntToStr(Round(Player.Position.X)) + ', ' + IntToStr(Round(Player.Position.Y)) + #13#10 +
+      'Star: ' + StarName + #13#10 +
+      'Turn: ' + IntToStr(Galaxy.CurrentTurn) + #13#10 +
+      ' ' + #13#10 +
+      'ONLINE SERVER' + #13#10 +
+      OnlineSessionStatusText;
+  LogGameMessage(gllInfo, 'online', 'Player profile opened');
+  ShowPlayerProfileGI(Screen, 'PLAYER PROFILE', Text);
+end;
+
+procedure TfPanelMain.ProfileTestTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  Screen.CancelCallbackTimer(Timer);
+  ProfileTestOpened := True;
+  ProfileClicked(nil);
+end;
+
+procedure TfPanelMain.PollClientTurnTimer(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  ResultCode: Integer;
+  OnlineError: WideString;
+  ControlledShip: TShip;
+begin
+  ResultCode := PollOnlineClientTurn(OnlineError);
+  if ResultCode = 0 then
+    Exit;
+  Screen.CancelCallbackTimer(Timer);
+  ClientTurnPollTimer := nil;
+  if ResultCode < 0 then
+  begin
+    ShowMessageBoxGI(Screen, OnlineError, mbgOK or mbgError);
+    Exit;
+  end;
+  if Screen = StarMapScreen then
+  begin
+    ControlledShip := TShip(Galaxy.IdToShip(OnlineSessionShipId, False));
+    if ControlledShip <> nil then
+      StarMapScreen.SetMapCenterManually(TruncatePointF(ControlledShip.Position));
+  end;
+  SetDateRange(ClientTurnPreviousTurn, Galaxy.CurrentTurn);
+  RefreshEndTurnButton;
+  StartDateAnimation(10);
+end;
+
 procedure TfPanelMain.TryAutoTurnSave;
 begin
+  if OnlineSessionActive then
+    Exit;
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
     Exit;
   if NavigationLocked then
@@ -1633,6 +1774,8 @@ begin
   end
   else if Key = VK_SPACE then
     EndTurnClicked(nil)
+  else if Key = VK_HOME then
+    ProfileClicked(nil)
   else if Key = Ord('M') then
     GalaxyClicked(nil)
   else if Key = Ord('S') then

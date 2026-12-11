@@ -67,9 +67,11 @@ uses
   aPlanet,
   GameEvents,
   GameDiagnostics,
+  OnlineSaveGate,
   aMyFunction,
   aGalaxyStruct,
   aKling,
+  OnlineSession,
   Types,
   SysUtils,
   EC_File,
@@ -257,6 +259,8 @@ var
   AutoName, TurnName, QuickName: WideString;
 begin
   Result := False;
+  if OnlineSessionActive and not OnlineAllowSaveDuringSession then
+    Exit;
   if (Galaxy <> nil) and (GetPlayer <> nil) then
   begin
     FilmEntry := nil;

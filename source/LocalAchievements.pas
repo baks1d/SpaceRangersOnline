@@ -39,11 +39,12 @@ uses
 
 procedure NotifyLocalAchievement(Block: TBlockParEC);
 var
-  Text, ImagePath: WideString;
+  Text, ImagePath, LocalizationPath: WideString;
 begin
   if PopupController <> nil then
   begin
-    Text := LocalizedColorText('Achievements.AchievementReceived');
+    LocalizationPath := 'Achievements.AchievementReceived';
+    Text := LocalizedColorText(LocalizationPath);
     ReplaceTextToken(Text, '<Achievement>', LocalizedColorText('Achievements.' + Block.GetParam('Id') + '.Name'), BrightBlueColorTag);
     ImagePath := 'GI,Bm.FormAchievements.Img.' + Block.GetParam('Id');
     PopupController.QueueNotification(Text, ImagePath);

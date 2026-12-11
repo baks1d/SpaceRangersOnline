@@ -64,3 +64,11 @@ The port follows the recovered source from
 [SpaceRangersHD_decomp at `cd488c5`](https://github.com/pakompom/SpaceRangersHD_decomp/tree/cd488c5be075beec9e97e54c2dd92a7ff8e5b1a7),
 which reconstructs the **2026-10-06 prerelease** build. It retains the platform
 adaptations and behavior corrections described in [CHANGES.md](CHANGES.md).
+
+## Rangers Online branch
+
+The `online` branch builds on this port to add network play while retaining the
+original game systems and installed mod resources. Multiplayer and the original
+robot battle engine are still under development. See
+[`docs/RANGERS_ONLINE_PORT.md`](docs/RANGERS_ONLINE_PORT.md) for the current
+integration boundary and build details.

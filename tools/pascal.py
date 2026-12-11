@@ -180,14 +180,22 @@ def compile_pascal(
     clang = require_tool(str(Path(directory) / (prefix + "clang")))
     signature = json.dumps([command_signature(command), file_state(tool_identity_files(clang))])
     state = pascal_state(command, dependencies)
-    same_command = stamp.matches(signature)
+    # A cleared stamp means the previous step failed. Treating that as a flag
+    # change would force -B, which currently aborts on LLVM internal error
+    # 2013100603 and clears the stamp again (an unrecoverable loop).
+    same_command = stamp.matches(signature) or (stamp.previous == "")
     previous_inputs = inputs.read_text() if inputs.is_file() else ""
     same_inputs = previous_inputs == state
     if not rebuild and same_command and same_inputs and artifact.is_file():
         print("Pascal code is up to date.", flush=True)
         return False
     invalidate_units = not same_inputs and units_need_rebuild(previous_inputs, state, dependencies)
-    if rebuild or not same_command or invalidate_units or ("-Ur" in command and not same_inputs):
+    # Source-only changes are left to FPC's own dependency tracking: a forced
+    # full rebuild (-B) hits LLVM backend internal error 2013100603 in the
+    # pinned compiler fork (forward/abstract type defs). -B is still used when
+    # the command/flags change or an explicit --rebuild is requested.
+    force_full = rebuild or not same_command or ("-Ur" in command and not same_inputs)
+    if force_full:
         if "-Ur" in command:
             # Released dependencies ignore -B; invalidate their generated PPUs
             # before recompiling this package with its own language mode.
@@ -196,6 +204,8 @@ def compile_pascal(
         build_command = [command[0], "-B", *command[1:]]
     else:
         build_command = command
+    # Keep the effective command for reproducibility and manual diagnosis.
+    (work / "pascal-command-line.txt").write_text(subprocess.list2cmdline(build_command))
     # FPC keeps dependency PPUs open while loading the UI/game unit graph.
     # Apply this to imported builders and standalone probes too, not only CLI builds.
     if os.name != "nt":

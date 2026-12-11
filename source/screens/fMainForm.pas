@@ -78,7 +78,12 @@ uses
   fShip2,
   fSaveManager,
   fMods,
+  OnlineServerWorld,
   Robot;
+
+var
+
+  OnlineAutoLoadAttempted: Boolean = False;
 
 constructor TfMainForm.Create;
 begin
@@ -348,6 +353,7 @@ end;
 procedure TfMainForm.OnOpen;
 var
   I: Integer;
+  AutoLoadFile: string;
 begin
   SuppressModRetryPrompt := True;
   LoadPanel.OnOpen;
@@ -486,6 +492,25 @@ begin
   begin
     ShowXonarWarning := False;
     ShowMessageBoxGI(Self, LocalizedColorText('Warning.XonarDetected'), mbgCancel or mbgUnused04);
+  end;
+  // Development/testing aid: load a save through the regular fGameLoad
+  // pipeline (progress screen, worker thread, online session start).
+  if not OnlineAutoLoadAttempted then
+  begin
+    OnlineAutoLoadAttempted := True;
+    AutoLoadFile := Trim(GetEnvironmentVariable('RANGERS_ONLINE_AUTOLOAD'));
+    if OnlineServerMode then
+      AutoLoadFile := OnlineServerBootstrapSave(AutoLoadFile);
+    if (AutoLoadFile <> '') and FileExists(AutoLoadFile) then
+    begin
+      PendingLoadFileName := AnsiString(AutoLoadFile);
+      ApplyEditableSaveOnLoad := False;
+      EditableSaveFileName := '';
+      ShipScreen.SelectedHoldKind := phkEmpty;
+      ShipScreen.SelectedHoldItem := nil;
+      RequestedScreenId := screenGameLoad;
+      RequestClose(1);
+    end;
   end;
 end;
 

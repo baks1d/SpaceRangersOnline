@@ -16,7 +16,8 @@ uses
   fPanelLoad,
   fPanelMain,
   fPanelPlanet,
-  fPanelRuins;
+  fPanelRuins,
+  OnlineServerWorld;
 
 type
 
@@ -40,6 +41,7 @@ type
     TakeOffPending: Boolean;
     AmbientAnimationTimer: PCallbackTimerGI;
     DockedShipsTimer: PCallbackTimerGI;
+    AutoTakeOffTimer: PCallbackTimerGI;
     ShipSlots: array[0..8] of THangarShipSlot;
     SelectedShip: TShip;
     procedure OnOpen; override;
@@ -61,6 +63,7 @@ type
     procedure RepairHullClicked(Sender: TObjectGI);
     procedure RefuelClicked(Sender: TObjectGI);
     procedure TakeOffClicked(Sender: TObjectGI);
+    procedure AutoTakeOffTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure StopAnimation(Sender: TObjectGI);
     function RefreshTakeOffStatus: Boolean;
     procedure AmbientAnimationComplete(Sender: TObjectGI);
@@ -395,6 +398,10 @@ begin
   Galaxy.PrimeIntegrityChecksum(210);
   RefreshServiceButtons;
   MainPanel.RebuildMessageButtons(False);
+  // Development/testing aid: take off without manual input.
+  if (AutoTakeOffTimer = nil)
+      and (GetEnvironmentVariable('RANGERS_ONLINE_AUTOTAKE') = '1') then
+    AutoTakeOffTimer := ScheduleCallbackTimer(1500, $FFFFFF, AutoTakeOffTimerEvent);
 end;
 
 procedure TfHangar.OnClose;
@@ -427,6 +434,11 @@ begin
   begin
     CancelCallbackTimer(DockedShipsTimer);
     DockedShipsTimer := nil;
+  end;
+  if AutoTakeOffTimer <> nil then
+  begin
+    CancelCallbackTimer(AutoTakeOffTimer);
+    AutoTakeOffTimer := nil;
   end;
   if RequestedScreenId <> screenScanner then
     SoundManager.StopUncontrolledSounds;
@@ -868,7 +880,10 @@ begin
   Galaxy.CheckIntegrityChecksum(223);
   CaptureGalaxyPreview(Self);
   SaveManagerReturnScreenId := FormToId(Self);
-  SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
+  if OnlineServerMode then
+    SaveOnlineServerWorld
+  else
+    SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
   Galaxy.PrimeIntegrityChecksum(223);
   PlayerAutomaticControl := False;
   (GetByName('ButRepair') as TGraphButtonGI).SetDisabled(True);
@@ -880,6 +895,14 @@ begin
   EvictRuinsAndGovernmentCaches;
   ReleaseAllTextureSurfaces;
   BeginTakeOff;
+end;
+
+procedure TfHangar.AutoTakeOffTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  CancelCallbackTimer(Timer);
+  AutoTakeOffTimer := nil;
+  if not (GetByName('ButTakeOff') as TGraphButtonGI).Disabled then
+    TakeOffClicked(nil);
 end;
 
 procedure TfHangar.StopAnimation(Sender: TObjectGI);

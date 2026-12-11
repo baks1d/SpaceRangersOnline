@@ -533,6 +533,8 @@ def prepare_target_runtime(
         units,
         packages / "rtl-objpas/src/inc",
         packages / "fcl-base/src",
+        *([packages / "fcl-net/src"] if target in ("linux", "macos", "win32", "win64") else []),
+        *([packages / "rtl-extra/src/win"] if target in ("win32", "win64") else []),
         packages / "pthreads/src",
         packages / "fcl-process/src",
         *([packages / "fcl-registry/src"] if target in ("win32", "win64") else []),
@@ -550,6 +552,7 @@ def prepare_target_runtime(
         *([f"-T{system}", f"-XR{sdk}", f"-WP{IOS_MIN_VERSION}", "-Aclang-llvm-darwin"] if apple_mobile else []),
         *(["-Twasip1threads", "-dFPC_WASM_EMSCRIPTEN", "-Aclang-llvm", "-XP", f"-FD{toolchain}"] if target == "wasm" else []),
         *(f"-Fu{path}" for path in paths),
+        *([f"-Fi{packages}/rtl-extra/src/inc"] if target in ("win32", "win64") else []),
         f"-Fi{packages}/fcl-process/src/" + ("win" if target in ("win32", "win64") else "unix"),
     ]  # fmt: skip
 

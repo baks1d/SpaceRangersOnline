@@ -13,7 +13,12 @@ type
   TThreadCalc = class;
 
   {$Z4}
-  TTurnCalculationJob = (tcjGalaxy = 1, tcjPlayerStar = 2, tcjPreparePlayerStar = 3);
+  TTurnCalculationJob = (
+      tcjGalaxy = 1,
+      tcjPlayerStar = 2,
+      tcjPreparePlayerStar = 3,
+      tcjOnlineTurn = 4
+  );
 
   {$Z4}
   TTurnCalculationPhase = (
@@ -44,6 +49,8 @@ procedure StartPlayerStarTurnCalculation;
 
 procedure StartPlayerStarPreparation;
 
+procedure StartOnlineTurnCalculation;
+
 function IsTurnCalculationRunning: Boolean;
 
 procedure WaitForTurnCalculation;
@@ -65,23 +72,76 @@ uses
   aGalaxy,
   aPlayer,
   aShip,
-  aGalaxyStruct;
+  aGalaxyStruct,
+  OnlineMoveCommand,
+  OnlineTurnSnapshot,
+  OnlineSession;
+
+var
+  OnlineMoveSequence: Cardinal = 0;
+
+procedure CapturePlayerMoveBeforeTurn;
+var
+  Command: TOnlineMove;
+begin
+  if not OnlineSnapshotCaptureEnabled or (Galaxy = nil) or (GetPlayer = nil)
+      or (GetPlayer.CurrentStar = nil) or not GetPlayer.InNormalSpace
+      or (GetPlayer.AbsoluteScriptOrder <> 0) or GetPlayer.OrderAbsolute
+      or not (GetPlayer.Order in [soMove, soNone]) then
+    Exit;
+  if OnlineMoveSequence = High(Cardinal) then
+    Exit;
+  Inc(OnlineMoveSequence);
+  Command.Turn := Galaxy.CurrentTurn;
+  Command.StarId := GetPlayer.CurrentStar.Id;
+  Command.ShipId := GetPlayer.Id;
+  Command.Sequence := OnlineMoveSequence;
+  if GetPlayer.Order = soMove then
+  begin
+    Command.Kind := omMove;
+    Command.X := GetPlayer.OrderDestination.X;
+    Command.Y := GetPlayer.OrderDestination.Y;
+  end
+  else
+  begin
+    Command.Kind := omStop;
+    Command.X := 0;
+    Command.Y := 0;
+  end;
+  if ValidateOnlineMove(Command, Galaxy.CurrentTurn, Command.StarId, Command.ShipId,
+      OnlineMoveSequence - 1) then
+    PublishOnlineMove(Command);
+end;
 
 procedure StartGalaxyTurnCalculation;
 begin
+  if ShouldSuppressLocalTurnSimulation then
+    Exit;
   TurnCalculationThread.Job := tcjGalaxy;
   TurnCalculationThread.Start;
 end;
 
 procedure StartPlayerStarTurnCalculation;
 begin
+  if ShouldSuppressLocalTurnSimulation then
+    Exit;
   TurnCalculationThread.Job := tcjPlayerStar;
   TurnCalculationThread.Start;
 end;
 
 procedure StartPlayerStarPreparation;
 begin
+  if OnlineSessionActive and not OnlineSessionHost then
+    Exit;
   TurnCalculationThread.Job := tcjPreparePlayerStar;
+  TurnCalculationThread.Start;
+end;
+
+procedure StartOnlineTurnCalculation;
+begin
+  if not OnlineSessionActive or not OnlineSessionHost or not OnlineTurnInProgress then
+    Exit;
+  TurnCalculationThread.Job := tcjOnlineTurn;
   TurnCalculationThread.Start;
 end;
 
@@ -117,6 +177,7 @@ begin
         GetPlayer.InNormalSpace
             or ((GetPlayer.Order = soTakeoff) and ((GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil)))
             or (GetPlayer.InHyperspace and (Cardinal(GetPlayer.OrderStateData and $FFFF) <= 1));
+    CapturePlayerMoveBeforeTurn;
     PlayerStar.NextDay(RecordFilm);
     Stage := 2;
     if Galaxy.StasisModEnabled <> 1 then
@@ -124,6 +185,8 @@ begin
     Stage := 3;
     Galaxy.TransferShipsInTransit;
     Stage := 4;
+    if OnlineSnapshotCaptureEnabled and (PlayerStar <> nil) and (GetPlayer <> nil) then
+      CaptureOnlineTurn(Galaxy.CurrentTurn, PlayerStar.Id, GetPlayer.Id, PlayerStar.Ships);
     PlayerStarDayPrepared := False;
   except
     on E: Exception do
@@ -149,7 +212,19 @@ begin
     SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
     SetRoundMode(rmNearest);
     SetPrecisionMode(pmSingle);
-    if Job = tcjGalaxy then
+    if Job = tcjOnlineTurn then
+    begin
+      TurnCalculationPhase := tcpPlayerStarRunning;
+      if ApplyCommittedOnlineMoves <> CommittedOnlineMoveCount then
+        LogGameMessage(gllWarning, 'online', 'One or more committed ship orders could not be applied');
+      ProcessPlayerStarTurn;
+      Galaxy.NextDay;
+      Galaxy.TransferShipsInTransit;
+      if (PlayerStar <> nil) and (GetPlayer <> nil) then
+        CaptureOnlineTurn(Galaxy.CurrentTurn, PlayerStar.Id, GetPlayer.Id, PlayerStar.Ships);
+      TurnCalculationPhase := tcpGalaxyFinished;
+    end
+    else if Job = tcjGalaxy then
     begin
       TurnCalculationPhase := tcpGalaxyRunning;
       if Galaxy.StasisModEnabled <> 1 then

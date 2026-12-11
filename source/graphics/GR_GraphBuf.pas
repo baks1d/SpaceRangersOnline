@@ -214,6 +214,12 @@ type
     procedure DrawAntialiasedLine16(X1: Integer; Y1: Integer; X2: Integer; Y2: Integer; Color: Cardinal; Alpha: Integer; Clip: TRect);
   end;
 
+type
+  TOriginalPngBytes = array of Byte;
+
+function TryUnwrapOriginalPng(Buffer: TBufEC; out Source: Pointer;
+    out SourceSize: Integer; out Normalized: TOriginalPngBytes): Boolean;
+
 implementation
 
 uses
@@ -586,9 +592,14 @@ end;
 procedure TGraphBufGR.LoadImage(Buffer: TBufEC);
 var
   Context: POkgfReadContext;
+  Source: Pointer;
+  SourceSize: Integer;
+  Normalized: TOriginalPngBytes;
 begin
   Clear;
   Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if (Context = nil) and TryUnwrapOriginalPng(Buffer, Source, SourceSize, Normalized) then
+    Context := BeginImageRead(Source, SourceSize, Width, Height);
   if Context = nil then
     raise Exception.Create('TGraphBufGR.LoadFromBuf. Error load file 1 (buf size=' + IntToWideString(Buffer.DataSize) + ')');
   AllocateNative(Width, Height);
@@ -609,26 +620,76 @@ begin
     raise Exception.Create('TGraphBufGR.LoadFromBuf. Error load file 2 (buf size=' + IntToWideString(Buffer.DataSize) + ')');
 end;
 
+function TryUnwrapOriginalPng(Buffer: TBufEC; out Source: Pointer;
+    out SourceSize: Integer; out Normalized: TOriginalPngBytes): Boolean;
+var
+  Bytes: PByte;
+  WrappedSize: Cardinal;
+begin
+  Result := False;
+  if Buffer.DataSize < 12 then
+    Exit;
+  Bytes := PByte(Buffer.Data);
+  WrappedSize := Cardinal(Bytes[0]) or (Cardinal(Bytes[1]) shl 8) or
+      (Cardinal(Bytes[2]) shl 16) or (Cardinal(Bytes[3]) shl 24);
+  if (WrappedSize <> Cardinal(Buffer.DataSize)) or
+      (Bytes[4] <> $89) or (Bytes[5] <> $50) or (Bytes[6] <> $4E) or
+      (Bytes[7] <> $47) or (Bytes[8] <> $0D) or (Bytes[9] <> $0A) or
+      (Bytes[10] <> $1A) or (Bytes[11] <> $0A) then
+    Exit;
+  Source := @Bytes[4];
+  SourceSize := Buffer.DataSize - 4;
+  if (Buffer.DataSize >= 20) and
+      (Bytes[Buffer.DataSize - 8] = 0) and (Bytes[Buffer.DataSize - 7] = 0) and
+      (Bytes[Buffer.DataSize - 6] = 0) and (Bytes[Buffer.DataSize - 5] = 0) and
+      (Bytes[Buffer.DataSize - 4] = Ord('I')) and (Bytes[Buffer.DataSize - 3] = Ord('E')) and
+      (Bytes[Buffer.DataSize - 2] = Ord('N')) and (Bytes[Buffer.DataSize - 1] = Ord('D')) then
+  begin
+    // Original wrapped images can omit the four CRC bytes of an empty IEND.
+    SetLength(Normalized, Buffer.DataSize);
+    Move(Bytes[4], Normalized[0], SourceSize);
+    Normalized[SourceSize] := $AE;
+    Normalized[SourceSize + 1] := $42;
+    Normalized[SourceSize + 2] := $60;
+    Normalized[SourceSize + 3] := $82;
+    Source := @Normalized[0];
+    SourceSize := Length(Normalized);
+  end;
+  Result := True;
+end;
+
 procedure TGraphBufGR.LoadImageRgba(Buffer: TBufEC);
 var
   Context: POkgfReadContext;
+  Source: Pointer;
+  SourceSize: Integer;
+  Normalized: TOriginalPngBytes;
 begin
   Clear;
   Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if (Context = nil) and TryUnwrapOriginalPng(Buffer, Source, SourceSize, Normalized) then
+    Context := BeginImageRead(Source, SourceSize, Width, Height);
   if Context = nil then
-    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error load file');
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error load file (buf size='
+        + IntToWideString(Buffer.DataSize) + ')');
   AllocateRgbaTight(Width, Height);
   Context := Pointer(ReadImagePixels(Context, GetPixels, PitchBytes, $FF0000, $FF00, $FF, $FF000000, 4));
   if Context = nil then
-    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error load file');
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error read pixels (size='
+        + IntToWideString(Width) + 'x' + IntToWideString(Height) + ')');
 end;
 
 procedure TGraphBufGR.LoadImageRgb(Buffer: TBufEC);
 var
   Context: POkgfReadContext;
+  Source: Pointer;
+  SourceSize: Integer;
+  Normalized: TOriginalPngBytes;
 begin
   Clear;
   Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if (Context = nil) and TryUnwrapOriginalPng(Buffer, Source, SourceSize, Normalized) then
+    Context := BeginImageRead(Source, SourceSize, Width, Height);
   if Context = nil then
     raise Exception.Create('TGraphBufGR.LoadFromBufRGB. Error load file');
   AllocateRgbTight(Width, Height);
@@ -640,9 +701,14 @@ end;
 procedure TGraphBufGR.LoadImageGrayscale(Buffer: TBufEC);
 var
   Context: POkgfReadContext;
+  Source: Pointer;
+  SourceSize: Integer;
+  Normalized: TOriginalPngBytes;
 begin
   Clear;
   Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if (Context = nil) and TryUnwrapOriginalPng(Buffer, Source, SourceSize, Normalized) then
+    Context := BeginImageRead(Source, SourceSize, Width, Height);
   if Context = nil then
     raise Exception.Create('TGraphBufGR.LoadFromBufGrayscale. Error load file');
   AllocateGrayscale(Width, Height);

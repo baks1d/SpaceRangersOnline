@@ -441,6 +441,17 @@ begin
   Result := GetUserDir + 'Library/Application Support/SpaceRangersHD/';
 {$ELSE}
   {$IFDEF MSWINDOWS}
+  // Optional isolated profile for Windows QA; leave the normal profile untouched.
+  Result := UTF8Decode(SysUtils.GetEnvironmentVariable('SR_USER_DIR'));
+  if Result <> '' then
+  begin
+    if Length(Result) < 3 then
+      raise EInOutError.Create('SR_USER_DIR must be an existing absolute local folder');
+    if (Result[2] <> ':') or (Result[3] <> DirectorySeparator) or
+        not DirectoryExists(Result) then
+      raise EInOutError.Create('SR_USER_DIR must be an existing absolute local folder');
+    Exit(IncludeTrailingPathDelimiter(Result));
+  end;
   // FPC resolves redirected Documents folders through the Unicode shell API.
   Result := GetWindowsSpecialDirUnicode(CSIDL_PERSONAL);
   if Result = '' then

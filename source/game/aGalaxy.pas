@@ -813,6 +813,7 @@ uses
   ab_Ship,
   SE_Planet,
   ThreadCalc,
+  OnlineTickMode,
   aCalc,
   SE_Ruins,
   aNormalShip,
@@ -12927,6 +12928,7 @@ procedure TStar.NextDay(RecordFilm: Boolean);
 var
   Item: TItem;
   Ship: TShip;
+  TickSavedPosition: TPointF;
   Quantity: Integer;
   i: Integer;
   StepIndex: Integer;
@@ -15215,7 +15217,16 @@ begin
         Stage := 2977;
         if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then
         begin
-          if not Ship.ProcessMovementStep(StepIndex, RecordFilm) then
+          if OnlineTickMovementActive then
+          begin
+            // Movement is owned by the server tick; keep the day's other
+            // effects (orders, combat, docking checks) without teleporting.
+            TickSavedPosition := Ship.Position;
+            Ship.ProcessMovementStep(StepIndex, RecordFilm);
+            Ship.Position := TickSavedPosition;
+            Inc(Index);
+          end
+          else if not Ship.ProcessMovementStep(StepIndex, RecordFilm) then
             Inc(Index);
         end
         else

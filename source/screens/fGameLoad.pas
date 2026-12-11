@@ -27,6 +27,7 @@ type
     TargetProgress: Single;
     DisplayedProgress: Single;
     LoadingComplete: Boolean;
+    OnlineSessionStartAttempted: Boolean;
     LoadPanel: TfPanelLoad;
     procedure OnOpen; override;
     procedure OnClose; override;
@@ -59,6 +60,7 @@ uses
   aPlayer,
   aGalaxy,
   aSaveLoad,
+  OnlineSession,
   fLoad,
   fStarMap;
 
@@ -101,6 +103,7 @@ end;
 
 procedure TfGameLoad.OnOpen;
 begin
+  StopOnlineSession;
   LoadPanel.OnOpen;
   LoadPanel.Show;
   if MusicManager.CategoryOverride = '' then
@@ -108,6 +111,7 @@ begin
   TargetProgress := 0;
   DisplayedProgress := 0;
   LoadingComplete := False;
+  OnlineSessionStartAttempted := False;
   if MemorySnapshotBuffer <> nil then
     MemorySnapshotBuffer.Free;
   MemorySnapshotBuffer := nil;
@@ -209,6 +213,7 @@ procedure TfGameLoad.UpdateLoadingProgress(Timer: PCallbackTimerGI; UserData: Pt
 var
   Loads: TList;
   Block: TBlockParEC;
+  OnlineError: WideString;
 begin
   if LoadThread.IsRunning then
   begin
@@ -281,7 +286,10 @@ begin
     LoadPanel.SetProgress(DisplayedProgress);
   end;
   if LoadingComplete and (DisplayedProgress >= 0.999) then
+  begin
+    // The online session starts on the star map, once the player is in space.
     RequestClose(1);
+  end;
 end;
 
 procedure TfGameLoad.SelectMusic;

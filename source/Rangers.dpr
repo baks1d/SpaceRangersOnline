@@ -504,6 +504,10 @@ begin
   for ArgumentIndex := 1 to ParamCount do
     if Copy(ParamStr(ArgumentIndex), 1, 11) = '--game-dir=' then
       SetGameDirectory(UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt)));
+  // Separate user directories allow several local clients (host/guest).
+  for ArgumentIndex := 1 to ParamCount do
+    if Copy(ParamStr(ArgumentIndex), 1, 11) = '--user-dir=' then
+      OverrideGameUserDirectory := UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt));
   Randomize;
   Attempt := 0;
   repeat

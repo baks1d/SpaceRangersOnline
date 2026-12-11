@@ -90,8 +90,18 @@ def build_windows(config: BuildConfig, rebuild: bool) -> Path:
     compiler, flags = prepare_compiler(config, toolchain / "bin")
     native, prefix = prepare_native(config, toolchain, rebuild)
     paszlib = build_paszlib(config.work, compiler, flags, rebuild)
+    # Winsock headers require ObjFPC overloading, while the game uses Delphi mode.
+    compat = config.work / "fpc-net-compat"
+    compat.mkdir(parents=True, exist_ok=True)
+    package = ROOT / "vendor/fpc/packages"
+    header = package / "rtl-extra/src/win/winsock2.pp"
+    generated = compat / "winsock2.pp"
+    content = b"{$mode objfpc}\n" + header.read_bytes()
+    if not generated.is_file() or generated.read_bytes() != content:
+        generated.write_bytes(content)
+    game_flags = [f"-Fu{compat}", f"-Fi{package / 'fcl-net/src/win'}", *flags]
     compile_pascal(config.work, [
-        compiler, *flags, *pascal_flags(config.release, paszlib),
+        compiler, *game_flags, *pascal_flags(config.release, paszlib), "-j1",
         f"-FU{config.units}", f"-FE{config.binary_directory}",
         f"-Fl{native}", f"-Fl{prefix / 'lib'}", ROOT / "source/Rangers.dpr",
     ], rebuild, config.artifact, tuple(config.binary_directory.glob("*.dll")))  # fmt: skip

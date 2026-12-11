@@ -64,6 +64,12 @@ type
     LoadPanel: TfPanelLoad;
     Mode: TStarMapMode;
     ResumeMode: TStarMapResumeMode;
+    OnlineSessionStartAttempted: Boolean;
+    CharacterBound: Boolean;
+    OnlineTickTimer: PCallbackTimerGI;
+    OnlineTickCount: Integer;
+    OnlineAutoTurnBusy: Boolean;
+    OnlineSmoothTimer: PCallbackTimerGI;
     ScrollLeftHeld: Boolean;
     ScrollRightHeld: Boolean;
     ScrollUpHeld: Boolean;
@@ -195,6 +201,9 @@ type
     procedure SaveSpaceBackground;
     procedure DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure EndTurnClicked(Sender: TObjectGI);
+    procedure OnlineTickTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure OnlineSmoothTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure IssuePlayerAutoOrder;
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
     procedure MapKeyUp(Sender: TObjectGI; Key: Cardinal);
     procedure OpenFilmHistoryClicked(Sender: TObjectGI);
@@ -314,6 +323,11 @@ uses
   GR_Main,
   ThreadCalc,
   aCalc,
+  OnlineSession,
+  OnlineWorldTick,
+  OnlineTickMode,
+  OnlineServerWorld,
+  OnlineAccounts,
   aPlayer,
   EC_Str,
   GI_GAI,
@@ -725,6 +739,9 @@ procedure TfStarMap.OnOpen;
 var
   Entry: PEFilmEndEntry;
   MapIndex: Integer;
+  ControlledShip: TShip;
+  OnlineError: WideString;
+  CharacterName: string;
   StartText, WinText, LossText, TerronName: WideString;
   BattleFailed: Boolean;
   BattleFailure: TGameExceptionReport;
@@ -1000,6 +1017,12 @@ begin
       ShipToInspect := nil;
       HideLargeHelp;
       PlayerStar.RefreshMovementStepParameters;
+      if OnlineSessionActive and not OnlineSessionHost then
+      begin
+        ControlledShip := TShip(Galaxy.IdToShip(OnlineSessionShipId, False));
+        if ControlledShip <> nil then
+          SetMapCenterManually(TruncatePointF(ControlledShip.Position));
+      end;
       if GetPlayer <> nil then
         GetPlayer.ScriptItemsAct(satOnEnteringForm, nil, nil, 0);
       Galaxy.PrimeIntegrityChecksum(1117);
@@ -1009,6 +1032,151 @@ begin
         ShipScreen.ReopenRequested := False;
         EndTurnClicked(nil);
       end;
+    end;
+  end;
+  // Online starts when the player is actually in space on the star map.
+  if not OnlineSessionStartAttempted then
+  begin
+    OnlineSessionStartAttempted := True;
+    if (GetEnvironmentVariable('RANGERS_ONLINE_ROLE') <> '')
+        and (GetPlayer <> nil) and GetPlayer.InNormalSpace then
+    begin
+      if TryStartOnlineSession(OnlineError) then
+        LogGameMessage(gllInfo, 'online', 'Session active on star map')
+      else
+        LogGameMessage(gllWarning, 'online', 'Online start failed: ' + UTF8Encode(OnlineError));
+    end;
+  end;
+  // Dedicated server: the whole map/galaxy lives in its own world save.
+  EnsureOnlineServerWorldSaved;
+  CharacterName := Trim(GetEnvironmentVariable('RANGERS_ONLINE_BIND_CHARACTER'));
+  if (CharacterName <> '') and not CharacterBound then
+  begin
+    CharacterBound := True;
+    BindCurrentCharacter(CharacterName);
+  end;
+  OnlineTickMovementActive :=
+      (GetEnvironmentVariable('RANGERS_ONLINE_TICKTEST') = '1')
+      or (GetEnvironmentVariable('RANGERS_ONLINE_TICKS') = '1');
+  if (OnlineTickTimer = nil) and OnlineTickMovementActive then
+  begin
+    OnlineTickTimer := ScheduleCallbackTimer(50, 50, OnlineTickTimerEvent);
+    OnlineSmoothTimer := ScheduleCallbackTimer(16, 16, OnlineSmoothTimerEvent);
+  end;
+end;
+
+procedure TfStarMap.IssuePlayerAutoOrder;
+var
+  Angle, Radius: Single;
+  Destination: TPointF;
+begin
+  if (GetPlayer = nil) or (PlayerStar = nil) then
+    Exit;
+  if not GetPlayer.InNormalSpace or (GetPlayer.DockedTo <> nil) then
+    Exit;
+  if (GetPlayer.Order <> soNone) and (GetPlayer.MovementPath <> nil)
+      and (GetPlayer.MovementPath.ActiveHead <> nil) then
+    Exit;
+  Angle := DegToRad(SeededRandomIntRange(0, 359, Cardinal(GetPlayer.Id) * 131 + Cardinal(Galaxy.CurrentTurn) * 17));
+  Radius := 1200 + SeededRandomIntRange(0, 3000, Cardinal(Galaxy.CurrentTurn) + 5);
+  Destination := MakePointF(Sin(Angle) * Radius, -Cos(Angle) * Radius);
+  GetPlayer.OrderMove(Destination, False);
+  if GetPlayer.Order = soMove then
+    GetPlayer.BuildOrderMovementPath(PlayerStar.MovementStepCount);
+end;
+
+procedure TfStarMap.OnlineSmoothTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  I: Integer;
+  Ship: TShip;
+  P: TPointF;
+begin
+  if PlayerStar = nil then
+    Exit;
+  for I := 0 to PlayerStar.Ships.Count - 1 do
+  begin
+    if not (TObject(PlayerStar.Ships[I]) is TShip) then
+      Continue;
+    Ship := TShip(PlayerStar.Ships[I]);
+    if Ship.Graphic = nil then
+      Continue;
+    P := Ship.Graphic.Position;
+    if (Abs(P.X - Ship.Position.X) > 0.01) or (Abs(P.Y - Ship.Position.Y) > 0.01) then
+      Ship.Graphic.SetPosition(MakePointF(
+          P.X + (Ship.Position.X - P.X) * 0.45,
+          P.Y + (Ship.Position.Y - P.Y) * 0.45
+      ));
+  end;
+end;
+
+procedure TfStarMap.OnlineTickTimerEvent(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  Radius: Single;
+  TurnInterval, I: Integer;
+  SampleShip: TShip;
+  SampleText: WideString;
+begin
+  if (PlayerStar = nil) or (GetPlayer = nil) then
+    Exit;
+  if IsTurnCalculationRunningUI then
+    Exit;
+  Radius := StrToFloatDef(GetEnvironmentVariable('RANGERS_ONLINE_INTEREST_RADIUS'), 6000);
+  // The client never simulates the shared world; it renders server snapshots.
+  if not (OnlineSessionActive and not OnlineSessionHost) then
+    AdvanceWorldTickNear(PlayerStar, GetPlayer.Position, Radius, 1, True);
+  Inc(OnlineTickCount);
+  if (GetEnvironmentVariable('RANGERS_ONLINE_AUTOPLAY') = '1')
+      and ((OnlineTickCount mod 120) = 60) then
+    IssuePlayerAutoOrder;
+  if OnlineServerMode and ((OnlineTickCount mod 600) = 0) then
+  begin
+    CaptureSavePreview;
+    CaptureGalaxyPreview(Self);
+    SaveOnlineServerWorld;
+  end;
+  if OnlineTickCount mod 20 = 0 then
+  begin
+    SampleShip := nil;
+    for I := 0 to PlayerStar.Ships.Count - 1 do
+      if (TObject(PlayerStar.Ships[I]) is TShip)
+          and (TShip(PlayerStar.Ships[I]).Graphic <> nil)
+          and (TShip(PlayerStar.Ships[I]) <> GetPlayer) then
+      begin
+        SampleShip := TShip(PlayerStar.Ships[I]);
+        Break;
+      end;
+    SampleText := '';
+    if SampleShip <> nil then
+    begin
+      SampleText := ' npc=' + IntToStr(Round(SampleShip.Position.X)) + ','
+          + IntToStr(Round(SampleShip.Position.Y))
+          + ' graphic=' + IntToStr(Round(SampleShip.Graphic.Position.X)) + ','
+          + IntToStr(Round(SampleShip.Graphic.Position.Y));
+      if SampleShip.MovementPath <> nil then
+        SampleText := SampleText + ' path=' + IntToStr(SampleShip.MovementPath.NodeCount);
+    end;
+    LogGameMessage(gllInfo, 'online', 'Tick ' + IntToStr(OnlineTickCount)
+        + ' radius=' + IntToStr(Round(Radius))
+        + ' moving=' + IntToStr(OnlineTickMovingShipCount(PlayerStar))
+        + ' player=' + IntToStr(Round(GetPlayer.Position.X)) + ','
+        + IntToStr(Round(GetPlayer.Position.Y)) + SampleText);
+  end;
+  if OnlineAutoTurnBusy then
+    Exit;
+  TurnInterval := StrToIntDef(GetEnvironmentVariable('RANGERS_ONLINE_AUTOTURN'), 0);
+  if (TurnInterval > 0) and ((OnlineTickCount mod TurnInterval) = 0) then
+  begin
+    OnlineAutoTurnBusy := True;
+    try
+      LogGameMessage(gllInfo, 'online', 'AutoTurn begin tick=' + IntToStr(OnlineTickCount)
+          + ' player=' + IntToStr(Round(GetPlayer.Position.X)) + ','
+          + IntToStr(Round(GetPlayer.Position.Y)));
+      EndTurnClicked(nil);
+      LogGameMessage(gllInfo, 'online', 'AutoTurn end turn=' + IntToStr(Galaxy.CurrentTurn)
+          + ' player=' + IntToStr(Round(GetPlayer.Position.X)) + ','
+          + IntToStr(Round(GetPlayer.Position.Y)));
+    finally
+      OnlineAutoTurnBusy := False;
     end;
   end;
 end;
@@ -1126,6 +1294,17 @@ begin
       CancelCallbackTimer(PlayerPathTimer);
       PlayerPathTimer := nil;
     end;
+    if OnlineTickTimer <> nil then
+    begin
+      CancelCallbackTimer(OnlineTickTimer);
+      OnlineTickTimer := nil;
+    end;
+    if OnlineSmoothTimer <> nil then
+    begin
+      CancelCallbackTimer(OnlineSmoothTimer);
+      OnlineSmoothTimer := nil;
+    end;
+    OnlineTickMovementActive := False;
     Stage := 2;
     if LargeHelpTimer <> nil then
     begin
@@ -1422,6 +1601,11 @@ begin
     if TrailingFilmEffects <> nil then
       TrailingFilmEffects.RemoveLinkedWeaponEffects;
     Galaxy.CheckIntegrityChecksum(3);
+    if OnlineSessionActive then
+    begin
+      MainPanel.EndTurnClicked(Sender);
+      Exit;
+    end;
     if not IsTurnCalculationRunningUI and (TurnCalculationPhase <> tcpGalaxyRunning) and (TurnCalculationPhase <> tcpPlayerStarRunning) then
     begin
       if GetPlayer.CalculateSpeed = 0 then
@@ -1552,7 +1736,9 @@ begin
           MainPanel.RemoveDismissibleMessages('');
       end
       else if Key = VK_F1 then
-        MainPanel.JournalClicked(nil);
+        MainPanel.JournalClicked(nil)
+      else if Key = VK_HOME then
+        MainPanel.ProfileClicked(nil);
     end;
     if Key = VK_LEFT then
     begin
